@@ -1,0 +1,23 @@
+name: activity_log
+description: Records screens, taps, and API calls to a daily HTML journey in the host app's activity-logs/ folder.
+publish_to: none
+version: 0.1.0
+
+environment:
+  sdk: ^3.11.4
+  flutter: ">=3.32.0"
+
+dependencies:
+  flutter:
+    sdk: flutter
+  dio: ^5.11.1
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^6.0.0
+
+executables:
+  init:
+  run:
+  serve:
