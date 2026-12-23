@@ -157,4 +157,4 @@ Secrets in headers, query keys and JSON field names (`password`, `token`, `autho
 
 ## License
 
-Unpublished (`publish_to: none`) until you choose a license for pub.dev.
+MIT. See [LICENSE](LICENSE).
