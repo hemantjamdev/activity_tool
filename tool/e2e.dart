@@ -19,7 +19,7 @@ Future<void> main() async {
       File('${app.path}/pubspec.yaml').writeAsStringSync('''
 name: $name
 environment:
-  sdk: ^3.11.4
+  sdk: ^3.8.0
 dependencies:
   flutter:
     sdk: flutter

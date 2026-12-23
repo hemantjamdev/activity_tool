@@ -17,3 +17,15 @@ jobs:
       - run: dart analyze --fatal-infos
       - run: flutter test
       - run: dart run tool/e2e.dart
+  oldest:
+    # The lowest versions pubspec.yaml promises to support.
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: 3.32.0
+      - run: flutter pub downgrade
+      - run: flutter test

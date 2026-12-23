@@ -5,6 +5,7 @@ import 'package:flutter/widgets.dart';
 
 import 'http_sink.dart';
 import 'navigator_observer.dart';
+import 'tap_recorder.dart';
 
 /// Daily activity log for development and staging: screens, taps and API
 /// calls.
@@ -32,11 +33,18 @@ class ActivityLog {
 
   static ActivityLog? _instance;
 
+  /// Receives each line as it is written, for tests.
+  @visibleForTesting
+  static void Function(String line)? debugOnLine;
+
   final bool _enabled;
   final String Function(String route) _screenName;
   final bool Function(Object? data)? _isFailure;
   final String? Function(Object? data)? _messageOf;
   final ActivityLogSink? _sink;
+  TapRecorder? _taps;
+  String? _lastAutoTap;
+  DateTime? _lastAutoTapAt;
 
   String _screen = 'App';
   String? _lastScreenSummary;
@@ -60,14 +68,18 @@ class ActivityLog {
   /// dynamic names (for example the selected tab); an empty result falls
   /// through to [routeLabels], then to a title built from the path.
   ///
-  /// [isFailure] / [messageOf] configure [ActivityLogInterceptor] so you can
-  /// add it with no arguments.
+  /// [isFailure] / [messageOf] configure [ActivityLogInterceptor] and
+  /// [ActivityLogClient], so you can add them with no arguments.
+  ///
+  /// [recordTaps] names and records every button the user taps. A label given
+  /// to [tap] replaces the automatic one. Turn it off to record only those.
   static void start({
     bool? enabled,
     Map<String, String> routeLabels = const {},
     String Function(String route)? screenName,
     bool Function(Object? data)? isFailure,
     String? Function(Object? data)? messageOf,
+    bool recordTaps = true,
   }) {
     final on = enabled ?? !kReleaseMode;
     _instance?.close();
@@ -87,7 +99,12 @@ class ActivityLog {
       messageOf: messageOf,
     );
     _instance = log;
-    if (on) log._write(kind: 'SCREEN', summary: 'App opened');
+    if (!on) return;
+    log._write(kind: 'SCREEN', summary: 'App opened');
+    final sends = log._sink?.isConfigured ?? false;
+    if (recordTaps && (sends || debugOnLine != null)) {
+      log._taps = TapRecorder(log._autoTap)..start();
+    }
   }
 
   /// Navigator observer for `MaterialApp` / `CupertinoApp` / GoRouter.
@@ -173,12 +190,30 @@ class ActivityLog {
     );
   }
 
-  void close() => _sink?.close();
+  void close() {
+    _taps?.stop();
+    _sink?.close();
+  }
 
   void _tap(String label) {
     if (!_enabled) return;
     final name = label.trim();
     if (name.isEmpty) return;
+    _taps?.discard();
+    final at = _lastAutoTapAt;
+    // Already written, because the same tap changed the screen first.
+    if (name == _lastAutoTap &&
+        at != null &&
+        DateTime.now().difference(at) < const Duration(milliseconds: 500)) {
+      _lastAutoTapAt = null;
+      return;
+    }
+    _write(kind: 'TAP', summary: 'Tapped $name');
+  }
+
+  void _autoTap(String name) {
+    _lastAutoTap = name;
+    _lastAutoTapAt = DateTime.now();
     _write(kind: 'TAP', summary: 'Tapped $name');
   }
 
@@ -186,6 +221,7 @@ class ActivityLog {
     if (!_enabled) return;
     final name = label.trim();
     if (name.isEmpty || name == _screen) return;
+    _taps?.flush();
     _screen = name;
     _write(kind: 'SCREEN', summary: 'Opened $name');
   }
@@ -197,6 +233,7 @@ class ActivityLog {
     required bool isBottomSheet,
   }) {
     if (!_enabled) return;
+    _taps?.flush();
     if (isDialog) {
       _write(kind: 'SCREEN', summary: 'Opened a popup');
       return;
@@ -302,6 +339,7 @@ class ActivityLog {
         ..write('\t')
         ..write(detail.replaceAll('\t', ' ').replaceAll('\n', ' '));
     }
+    debugOnLine?.call(line.toString());
     sink.appendLine(line.toString());
   }
 
@@ -379,7 +417,16 @@ class ActivityLog {
 
   Object? _redact(Object? data) {
     if (data == null || data is num || data is bool) return data;
-    if (data is String) return data;
+    if (data is String) {
+      // Look inside JSON text too, or its secrets would be stored.
+      final trimmed = data.trim();
+      if (!trimmed.startsWith('{') && !trimmed.startsWith('[')) return data;
+      try {
+        return _redact(jsonDecode(trimmed));
+      } on FormatException {
+        return data;
+      }
+    }
     if (data is Uint8List) return '<${data.length} bytes>';
     if (data is Map) {
       return {
@@ -422,4 +469,11 @@ class ActivityLog {
         normalized.contains('secret') ||
         normalized.contains('cardnumber');
   }
+}
+
+/// One line of at most 140 characters, or null when there is nothing to say.
+String? shortMessage(String? raw) {
+  final text = raw?.trim().replaceAll(RegExp(r'\s+'), ' ') ?? '';
+  if (text.isEmpty) return null;
+  return text.length <= 140 ? text : '${text.substring(0, 140)}…';
 }

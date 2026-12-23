@@ -71,7 +71,7 @@ class ActivityLogInterceptor extends Interceptor {
         cancelled: cancelled,
         failed: failed,
         message:
-            _short(noteOf?.call(body)) ??
+            shortMessage(noteOf?.call(body)) ??
             (error == null ? null : _failure(error)),
       );
     } catch (failure) {
@@ -86,23 +86,17 @@ class ActivityLogInterceptor extends Interceptor {
     return uriPath.startsWith('/') ? uriPath.substring(1) : uriPath;
   }
 
-  String? _short(String? raw) {
-    if (raw == null) return null;
-    final text = raw.trim().replaceAll(RegExp(r'\s+'), ' ');
-    if (text.isEmpty) return null;
-    return text.length <= 140 ? text : '${text.substring(0, 140)}…';
+  String? _failure(DioException error) {
+    // By name, because newer Dio versions add kinds of timeout.
+    if (error.type.name.endsWith('Timeout')) return 'Timed out';
+    if (error.type == DioExceptionType.connectionError) {
+      return 'Could not connect';
+    }
+    if (error.type == DioExceptionType.badCertificate) {
+      return 'Connection was blocked';
+    }
+    return null;
   }
-
-  String? _failure(DioException error) => switch (error.type) {
-    DioExceptionType.connectionTimeout ||
-    DioExceptionType.sendTimeout ||
-    DioExceptionType.receiveTimeout ||
-    DioExceptionType.transformTimeout => 'Timed out',
-    DioExceptionType.connectionError => 'Could not connect',
-    DioExceptionType.badCertificate => 'Connection was blocked',
-    DioExceptionType.cancel => null,
-    DioExceptionType.badResponse || DioExceptionType.unknown => null,
-  };
 
   Object? _plain(Object? data) {
     if (data is Uint8List) return '<${data.length} bytes>';

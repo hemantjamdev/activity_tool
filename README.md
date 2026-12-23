@@ -21,7 +21,7 @@ dependencies:
   activity_log:
     git:
       url: https://github.com/hemantjamdev/activity_tool.git
-      ref: v0.1.0
+      ref: v0.2.0
 ```
 
 ### 2. Wire the app (once)
@@ -64,11 +64,28 @@ GetMaterialApp(
 );
 ```
 
-**Dio (optional but recommended):**
+Screens without a route name are recorded by their widget, so `ProductPage`
+appears as "Product Page".
+
+**API calls — use the one that matches your app:**
 
 ```dart
+// Dio
 dio.interceptors.add(ActivityLogInterceptor());
+
+// http: use this client in place of http.Client()
+final client = ActivityLogClient();
+
+// http.get(...) without a client: wrap everything in main() once
+void main() => http.runWithClient(() {
+  WidgetsFlutterBinding.ensureInitialized();
+  ActivityLog.start();
+  runApp(const MyApp());
+}, ActivityLogClient.new);
 ```
+
+`ActivityLogClient` also works with packages that accept an `http.Client`.
+For anything else, call `ActivityLog.recordExchange(...)`.
 
 If your API marks errors inside a 200 body, configure that once in `start`:
 
@@ -84,13 +101,15 @@ ActivityLog.start(
 );
 ```
 
-Then `ActivityLogInterceptor()` needs no arguments.
+`ActivityLogInterceptor()` and `ActivityLogClient()` both use these rules.
 
-**Taps / tabs (optional):**
+**Taps** are recorded automatically, whatever state management you use. Typed
+text and single digits (PIN pads) are never recorded. To choose the name
+yourself, or to note a tab change:
 
 ```dart
-ActivityLog.tap('Search');
-ActivityLog.section('Hotels'); // same route, new section name
+ActivityLog.tap('Search');       // replaces the automatic name
+ActivityLog.section('Orders');   // same route, new section name
 ```
 
 ### 3. Launch the app with the log
@@ -149,6 +168,7 @@ Flutter web is not supported yet: the app runs, but nothing is recorded.
 | `ActivityLog.route(...)` | Screen changes (GetX / manual) |
 | `ActivityLog.tap` / `section` | Buttons and in-route tabs |
 | `ActivityLogInterceptor()` | Dio request / response rows |
+| `ActivityLogClient()` | `http` request / response rows |
 | `dart run activity_log:run` | Start the log and launch the app |
 
 ## Privacy
