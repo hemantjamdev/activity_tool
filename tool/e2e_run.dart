@@ -28,10 +28,13 @@ Future<void> main(List<String> args) async {
     if (created.exitCode != 0) throw StateError('${created.stderr}');
     final pubspec = File('${app.path}/pubspec.yaml');
     pubspec.writeAsStringSync(
-      pubspec.readAsStringSync().replaceFirst(
-        'dependencies:\n',
-        'dependencies:\n  activity_log:\n    path: "$package"\n',
-      ),
+      pubspec
+          .readAsStringSync()
+          .replaceAll('\r\n', '\n')
+          .replaceFirst(
+            'dependencies:\n',
+            'dependencies:\n  activity_log:\n    path: "$package"\n',
+          ),
     );
     if (platform == 'ios') {
       // The template's minimum is older than new Xcode versions accept.

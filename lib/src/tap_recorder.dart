@@ -1,7 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/gestures.dart';
-import 'package:flutter/material.dart';
+import 'package:flutter/widgets.dart';
 
 /// Watches touches for the whole app and names the button under each tap.
 ///
@@ -147,8 +147,8 @@ class TapRecorder {
       if (widget is Offstage && widget.offstage) return;
       if (widget is Semantics) {
         described ??= _clean(widget.properties.label);
-      } else if (widget is Tooltip) {
-        described ??= _clean(widget.message);
+      } else if (_isTooltip(widget)) {
+        described ??= _tooltipOf(widget);
       } else if (widget is Image) {
         described ??= _clean(widget.semanticLabel);
       } else if (widget is RichText) {
@@ -190,13 +190,26 @@ class TapRecorder {
               render.size.height > size.height + 48)) {
         return false;
       }
-      if (widget is Tooltip) name = _clean(widget.message);
+      if (_isTooltip(widget)) name = _tooltipOf(widget);
       if (widget is Semantics) name = _clean(widget.properties.label);
       final key = widget.key;
       if (name == null && key is ValueKey<String>) name = _clean(key.value);
       return name == null;
     });
     return name;
+  }
+
+  /// By name, because newer Flutter versions keep `Tooltip` in a separate
+  /// package that an app may or may not use.
+  static bool _isTooltip(Widget widget) =>
+      widget.runtimeType.toString() == 'Tooltip';
+
+  static String? _tooltipOf(Widget widget) {
+    try {
+      return _clean((widget as dynamic).message as String?);
+    } catch (_) {
+      return null;
+    }
   }
 
   static String? _clean(String? raw) {
