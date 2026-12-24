@@ -21,7 +21,13 @@ jobs:
           cat analysis.txt
           echo "::error::$(tr -d '\r' < analysis.txt | head -c 3000 | awk '{printf "%s%%0A", $0}')"
           exit 1
-      - run: flutter test
+      - name: flutter test
+        shell: bash
+        run: |
+          flutter test -r failures-only > tests.txt 2>&1 && exit 0
+          cat tests.txt
+          echo "::error::$(tr -d '\r' < tests.txt | tail -c 3000 | awk '{printf "%s%%0A", $0}')"
+          exit 1
       - run: dart run tool/e2e.dart
   oldest:
     # The lowest versions pubspec.yaml promises to support.

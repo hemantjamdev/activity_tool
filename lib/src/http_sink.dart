@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 import 'dart:math';
 
@@ -113,23 +114,59 @@ class ActivityLogSink {
   }
 
   Future<void> _send(_Outgoing item) async {
-    Object? lastError;
-    for (final address in _addresses) {
-      try {
-        await _post(address, item);
-        _working = address;
-        return;
-      } catch (error) {
-        lastError = error;
-      }
+    final address = _working ??= await _find();
+    try {
+      await _post(address, item);
+    } catch (_) {
+      _working = null;
+      rethrow;
     }
-    _working = null;
-    throw lastError ?? const HttpException('Activity log server unreachable');
+  }
+
+  /// The first address that answers. All are asked at once, because Windows
+  /// needs two seconds to report that nothing listens on a port.
+  Future<_Address> _find() async {
+    final addresses = _addresses;
+    if (addresses.length == 1) return addresses.single;
+    final found = Completer<_Address>();
+    var waiting = addresses.length;
+    for (final address in addresses) {
+      unawaited(
+        _answers(address).then((answers) {
+          if (found.isCompleted) return;
+          if (answers) return found.complete(address);
+          if (--waiting == 0) {
+            found.completeError(const HttpException('No log server found'));
+          }
+        }),
+      );
+    }
+    return found.future;
+  }
+
+  Future<bool> _answers(_Address address) async {
+    try {
+      final request = await _client.get(address.host, address.port, '/health');
+      _identify(request, address);
+      final response = await request.close().timeout(
+        const Duration(seconds: 3),
+      );
+      await response.drain<void>();
+      return response.statusCode == HttpStatus.noContent;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  void _identify(HttpClientRequest request, _Address address) {
+    if (address.project case final project?) {
+      request.headers.set('x-activity-log-project', project);
+    } else {
+      request.headers.set('x-activity-log-token', token);
+    }
   }
 
   List<_Address> get _addresses {
-    final working = _working;
-    if (working != null) return [working];
     final hosts = [
       // This computer for desktop apps, the iOS simulator and, through
       // `adb reverse`, Android devices.
@@ -151,11 +188,7 @@ class ActivityLogSink {
 
   Future<void> _post(_Address address, _Outgoing item) async {
     final request = await _client.post(address.host, address.port, item.path);
-    if (address.project case final project?) {
-      request.headers.set('x-activity-log-project', project);
-    } else {
-      request.headers.set('x-activity-log-token', token);
-    }
+    _identify(request, address);
     // Lets the server ignore a line it already has.
     request.headers.set('x-activity-log-id', item.id);
     if (!enableUI) request.headers.set('x-activity-log-ui', 'off');
