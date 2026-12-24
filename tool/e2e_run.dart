@@ -16,6 +16,7 @@ Future<void> main(List<String> args) async {
   final name = 'plain_app_${DateTime.now().millisecondsSinceEpoch % 100000}';
   final app = Directory('${temp.path}/$name');
   var code = 1;
+  final output = StringBuffer();
   Process? run;
   try {
     final created = await Process.run(
@@ -69,8 +70,14 @@ void main() {
       workingDirectory: app.path,
       runInShell: windows,
     );
-    run.stdout.transform(utf8.decoder).listen(stdout.write);
-    run.stderr.transform(utf8.decoder).listen(stderr.write);
+    for (final stream in [run.stdout, run.stderr]) {
+      stream.transform(const Utf8Decoder(allowMalformed: true)).listen((text) {
+        stdout.write(text);
+        output.write(text);
+      });
+    }
+    var ended = false;
+    unawaited(run.exitCode.then((_) => ended = true));
     final end = DateTime.now().add(const Duration(minutes: 8));
     final logs = Directory('${app.path}/activity-logs');
     bool recorded() =>
@@ -81,6 +88,7 @@ void main() {
               file.readAsStringSync().contains('Tapped Hello'),
         );
     while (!recorded()) {
+      if (ended) throw StateError('flutter run ended early');
       if (DateTime.now().isAfter(end)) throw StateError('Nothing was recorded');
       await Future<void>.delayed(const Duration(milliseconds: 500));
     }
@@ -88,6 +96,17 @@ void main() {
     code = 0;
   } catch (error) {
     stderr.writeln('\nFAIL: $error');
+    if (Platform.environment.containsKey('GITHUB_ACTIONS')) {
+      // Shown on the run's summary page, without opening the full log.
+      final all = '$output';
+      final last = all.length > 3000 ? all.substring(all.length - 3000) : all;
+      final marker = File('${app.path}/.dart_tool/activity_log/launch');
+      final text = '$error\nhook ran: ${marker.existsSync()}\n$last'
+          .replaceAll('%', '%25')
+          .replaceAll('\r', '')
+          .replaceAll('\n', '%0A');
+      stdout.writeln('::error::$text');
+    }
   }
   run?.stdin.write('q');
   await run?.exitCode.timeout(

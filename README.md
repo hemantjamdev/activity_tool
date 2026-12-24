@@ -14,7 +14,7 @@ your_app/
 
 ## Setup
 
-You need Flutter 3.38 or newer. It records Android, iOS and desktop apps.
+You need Flutter 3.38.1 or newer. It records Android, iOS and desktop apps.
 
 **1. Add the package** to `pubspec.yaml`:
 

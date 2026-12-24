@@ -14,7 +14,7 @@
 - Buttons are recorded automatically. Use `recordTaps: false` to turn it off.
 - Screens opened without a route name are recorded by their widget's name.
 - Secrets inside JSON sent or received as text are now hidden too.
-- Works with Flutter 3.38 and Dio 5.2 or newer.
+- Works with Flutter 3.38.1 and Dio 5.2 or newer.
 
 ## 0.1.0
 
