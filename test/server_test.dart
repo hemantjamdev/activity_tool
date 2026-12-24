@@ -40,9 +40,12 @@ void main() {
     return server;
   }
 
-  String logOf(Directory root) => File(
-    '${root.path}/activity-logs/activity-${dayName(DateTime.now())}.log',
-  ).readAsStringSync();
+  String logOf(Directory root) {
+    final file = File(
+      '${root.path}/activity-logs/activity-${dayName(DateTime.now())}.log',
+    );
+    return file.existsSync() ? file.readAsStringSync() : '';
+  }
 
   Future<int> post(int port, String? token, String line) async {
     final client = HttpClient();

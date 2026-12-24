@@ -4,7 +4,6 @@ import 'dart:isolate';
 
 import 'config.dart';
 import 'ide_files.dart';
-import 'log_writer.dart';
 import 'project.dart';
 import 'server.dart';
 
@@ -48,6 +47,27 @@ Future<int> _serveCommand(List<String> args) async {
     stdout.writeln(stopped ? 'Activity log stopped.' : 'It was not running.');
     return 0;
   }
+  if (args.contains('--auto')) {
+    final folder = Directory('${root.path}/activity-logs');
+    // After the build has read it. See hook/build.dart.
+    final marked = Future<void>.delayed(const Duration(seconds: 10), () {
+      try {
+        File('${root.path}/.dart_tool/activity_log/launch')
+          ..writeAsStringSync('${DateTime.now()}')
+          ..setLastModifiedSync(DateTime(2020));
+      } on FileSystemException {
+        // The project was cleaned or removed. The next build starts afresh.
+      }
+    });
+    final code = await _serve(root, args, automatic: true, (line) {
+      if (!folder.existsSync()) return;
+      File(
+        '${folder.path}/server.out',
+      ).writeAsStringSync('$line\n', mode: FileMode.append);
+    });
+    await marked;
+    return code;
+  }
   if (args.contains('--child')) {
     final file = File(
       '${privateFolder(root, 'activity-logs').path}/server.out',
@@ -63,14 +83,16 @@ Future<int> _serveCommand(List<String> args) async {
 Future<int> _serve(
   Directory root,
   List<String> args,
-  void Function(String line) log,
-) async {
+  void Function(String line) log, {
+  bool automatic = false,
+}) async {
   final LogServer? server;
   try {
     server = await LogServer.start(
       root,
       title: _titleFor(root, args),
       log: log,
+      automatic: automatic,
     );
   } catch (error) {
     log('activity log could not start: $error');
@@ -80,7 +102,7 @@ Future<int> _serve(
     log('Activity log is already running for ${root.path}');
     return 0;
   }
-  log('Activity log: ${server.reportPath}');
+  log('Activity log: ${root.path}/activity-logs/');
   log('Listening on port ${server.config.port}');
   final interrupts = ProcessSignal.sigint.watch().listen(
     (_) => server!.close(),
@@ -121,8 +143,7 @@ Future<int> _serveInBackground(Directory root, List<String> args) async {
       await Future<void>.delayed(const Duration(milliseconds: 200));
     }
   }
-  final day = dayName(DateTime.now());
-  stdout.writeln('Activity log: ${root.path}/activity-logs/activity-$day.html');
+  stdout.writeln('Activity log: ${root.path}/activity-logs/');
   return 0;
 }
 
@@ -141,10 +162,7 @@ Future<int> _runCommand(List<String> args) async {
       // Flutter owns this terminal.
       log: (_) {},
     );
-    final day = dayName(DateTime.now());
-    stdout.writeln(
-      'Activity log: ${root.path}/activity-logs/activity-$day.html',
-    );
+    stdout.writeln('Activity log: ${root.path}/activity-logs/');
   } catch (error) {
     stderr.writeln('Activity log could not start: $error');
   }

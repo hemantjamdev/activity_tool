@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:io' show Platform;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/widgets.dart';
@@ -11,25 +12,27 @@ import 'tap_recorder.dart';
 /// calls.
 ///
 /// The app only sends lines over the network. The log files are written on
-/// the developer machine by:
+/// the developer machine by a small server, which starts by itself whenever
+/// Flutter builds the app.
 ///
-/// ```bash
-/// dart run activity_log:run
-/// ```
-///
-/// Run that from the **host app** root (the project that depends on this
-/// package). Files land in `<project>/activity-logs/`.
+/// Files land in `<project>/activity-logs/`.
 class ActivityLog {
   ActivityLog._({
     required bool enabled,
     required String Function(String route) screenName,
     required bool Function(Object? data)? isFailure,
     required String? Function(Object? data)? messageOf,
-  }) : _enabled = enabled,
+    required List<String> projects,
+    required bool enableUI,
+    required ({bool request, bool header, bool payload, bool response}) keep,
+  }) : _keep = keep,
+       _enabled = enabled,
        _screenName = screenName,
        _isFailure = isFailure,
        _messageOf = messageOf,
-       _sink = enabled ? ActivityLogSink() : null;
+       _sink = enabled
+           ? ActivityLogSink(projects: projects, enableUI: enableUI)
+           : null;
 
   static ActivityLog? _instance;
 
@@ -38,6 +41,9 @@ class ActivityLog {
   static void Function(String line)? debugOnLine;
 
   final bool _enabled;
+
+  /// Which parts of an API call are stored besides its one-line summary.
+  final ({bool request, bool header, bool payload, bool response}) _keep;
   final String Function(String route) _screenName;
   final bool Function(Object? data)? _isFailure;
   final String? Function(Object? data)? _messageOf;
@@ -73,6 +79,13 @@ class ActivityLog {
   ///
   /// [recordTaps] names and records every button the user taps. A label given
   /// to [tap] replaces the automatic one. Turn it off to record only those.
+  ///
+  /// Every API call is one line: method, path, result and time. Turn on
+  /// [request] to also keep its full address, [header] for the headers sent,
+  /// [payload] for the body sent, and [response] for the body received.
+  ///
+  /// [enableUI] writes the day as a web page. When it is off, the day is one
+  /// plain text file grouped by screen, and no page is built.
   static void start({
     bool? enabled,
     Map<String, String> routeLabels = const {},
@@ -80,7 +93,12 @@ class ActivityLog {
     bool Function(Object? data)? isFailure,
     String? Function(Object? data)? messageOf,
     bool recordTaps = true,
-  }) {
+    bool request = false,
+    bool header = false,
+    bool payload = false,
+    bool response = false,
+    bool enableUI = true,
+  }) => _safely(() {
     final on = enabled ?? !kReleaseMode;
     _instance?.close();
     final labels = {
@@ -97,6 +115,14 @@ class ActivityLog {
       },
       isFailure: isFailure,
       messageOf: messageOf,
+      projects: on ? _runningProjects(StackTrace.current) : const [],
+      enableUI: enableUI,
+      keep: (
+        request: request,
+        header: header,
+        payload: payload,
+        response: response,
+      ),
     );
     _instance = log;
     if (!on) return;
@@ -105,7 +131,36 @@ class ActivityLog {
     if (recordTaps && (sends || debugOnLine != null)) {
       log._taps = TapRecorder(log._autoTap)..start();
     }
+  });
+
+  /// Runs [record] so that a mistake in here, or in a function the app gave
+  /// to [start], can never reach the app.
+  static void _safely(void Function() record) {
+    try {
+      record();
+    } catch (error) {
+      debugPrint('Activity log skipped an entry: $error');
+    }
   }
+
+  /// Names the running app may have: the packages that led to [start], nearest
+  /// first. `start` may be called from `main`, a shared package or a callback
+  /// of a library, so each is tried and only this app's server accepts.
+  ///
+  /// Empty in tests, which should not write to the log, and in release builds,
+  /// which run on phones far from this computer. A release launched with
+  /// `activity_log:run` still records.
+  static List<String> _runningProjects(StackTrace stack) {
+    if (kIsWeb || kReleaseMode) return const [];
+    if (Platform.environment.containsKey('FLUTTER_TEST')) return const [];
+    return projectsIn('$stack');
+  }
+
+  @visibleForTesting
+  static List<String> projectsIn(String stack) => {
+    for (final match in RegExp(r'package:([a-z0-9_]+)/').allMatches(stack))
+      match[1]!,
+  }.difference({'activity_log', 'flutter', 'http', 'get'}).take(5).toList();
 
   /// Navigator observer for `MaterialApp` / `CupertinoApp` / GoRouter.
   ///
@@ -118,11 +173,12 @@ class ActivityLog {
       ActivityLogNavigatorObserver();
 
   /// Records a button tap on the current screen. Ignored when recording is off.
-  static void tap(String label) => _instance?._tap(label);
+  static void tap(String label) => _safely(() => _instance?._tap(label));
 
   /// Records a tab or section change that stays on the same route, and uses
   /// that name for the taps that follow.
-  static void section(String label) => _instance?._section(label);
+  static void section(String label) =>
+      _safely(() => _instance?._section(label));
 
   /// Records a route change. A popup or sheet is noted without replacing the
   /// screen the user is on.
@@ -145,11 +201,13 @@ class ActivityLog {
     bool isDialog = false,
     bool isBottomSheet = false,
   }) {
-    _instance?._route(
-      location: location,
-      isBack: isBack,
-      isDialog: isDialog,
-      isBottomSheet: isBottomSheet,
+    _safely(
+      () => _instance?._route(
+        location: location,
+        isBack: isBack,
+        isDialog: isDialog,
+        isBottomSheet: isBottomSheet,
+      ),
     );
   }
 
@@ -158,7 +216,7 @@ class ActivityLog {
   static void httpBody(String text) {
     final body = text.trim();
     if (body.isEmpty) return;
-    _instance?._sink?.appendHttp(body);
+    _safely(() => _instance?._sink?.appendHttp(hideSecrets(body)));
   }
 
   /// Records one finished API call, with secrets removed.
@@ -175,18 +233,20 @@ class ActivityLog {
     required bool failed,
     String? message,
   }) {
-    _instance?._recordExchange(
-      method: method,
-      path: path,
-      url: url,
-      headers: headers,
-      requestBody: requestBody,
-      responseBody: responseBody,
-      statusCode: statusCode,
-      elapsedMs: elapsedMs,
-      cancelled: cancelled,
-      failed: failed,
-      message: message,
+    _safely(
+      () => _instance?._recordExchange(
+        method: method,
+        path: path,
+        url: url,
+        headers: headers,
+        requestBody: requestBody,
+        responseBody: responseBody,
+        statusCode: statusCode,
+        elapsedMs: elapsedMs,
+        cancelled: cancelled,
+        failed: failed,
+        message: message,
+      ),
     );
   }
 
@@ -364,15 +424,15 @@ class ActivityLog {
     required Object? requestBody,
     required Object? responseBody,
   }) {
+    final (:request, :header, :payload, :response) = _keep;
+    if (!request && !header && !payload && !response) return null;
     try {
       return jsonEncode({
-        'url': _safeUrl(url),
+        if (request) 'url': _safeUrl(url),
         'status': ?statusCode,
-        'request': {
-          'headers': _unwrap(_redact(headers)),
-          'body': _unwrap(_redact(requestBody)),
-        },
-        'response': _unwrap(_redact(responseBody)),
+        if (header) 'headers': _unwrap(_redact(headers)),
+        if (payload) 'payload': _unwrap(_redact(requestBody)),
+        if (response) 'response': _unwrap(_redact(responseBody)),
       });
     } catch (error) {
       debugPrint('ActivityLog._detail failed: $error');
@@ -387,7 +447,7 @@ class ActivityLog {
         .replace(
           queryParameters: {
             for (final entry in uri.queryParameters.entries)
-              entry.key: _isSecret(entry.key) ? '••••' : entry.value,
+              entry.key: isSecretName(entry.key) ? '••••' : entry.value,
           },
         )
         .toString();
@@ -415,28 +475,46 @@ class ActivityLog {
     return data;
   }
 
+  // Enough to follow what happened. More would slow down the app and the page.
+  static const _maxItems = 30;
+  static const _maxFields = 200;
+  static const _maxText = 4000;
+
+  static String _shortened(String text) => text.length <= _maxText
+      ? text
+      : '${text.substring(0, _maxText)}… (${text.length} characters)';
+
   Object? _redact(Object? data) {
     if (data == null || data is num || data is bool) return data;
     if (data is String) {
       // Look inside JSON text too, or its secrets would be stored.
       final trimmed = data.trim();
-      if (!trimmed.startsWith('{') && !trimmed.startsWith('[')) return data;
+      if (!trimmed.startsWith('{') && !trimmed.startsWith('[')) {
+        return _shortened(data);
+      }
       try {
         return _redact(jsonDecode(trimmed));
       } on FormatException {
-        return data;
+        return _shortened(data);
       }
     }
     if (data is Uint8List) return '<${data.length} bytes>';
     if (data is Map) {
       return {
-        for (final entry in data.entries)
-          entry.key.toString(): _isSecret(entry.key.toString())
+        for (final entry in data.entries.take(_maxFields))
+          entry.key.toString(): isSecretName(entry.key.toString())
               ? '••••'
               : _redact(entry.value),
+        if (data.length > _maxFields) '…': '${data.length - _maxFields} more',
       };
     }
-    if (data is Iterable) return [for (final item in data) _redact(item)];
+    if (data is Iterable) {
+      final items = data.toList();
+      return [
+        for (final item in items.take(_maxItems)) _redact(item),
+        if (items.length > _maxItems) '… ${items.length - _maxItems} more',
+      ];
+    }
     try {
       final json = (data as dynamic).toJson();
       return _redact(json);
@@ -444,32 +522,53 @@ class ActivityLog {
       return data.toString();
     }
   }
-
-  bool _isSecret(String key) {
-    final normalized = key.toLowerCase().replaceAll(RegExp(r'[^a-z0-9]'), '');
-    const exact = {
-      'authorization',
-      'cookie',
-      'setcookie',
-      'password',
-      'token',
-      'accesstoken',
-      'refreshtoken',
-      'cvv',
-      'cvc',
-      'cardnumber',
-      'pan',
-      'secret',
-      'otp',
-      'pin',
-    };
-    if (exact.contains(normalized)) return true;
-    return normalized.contains('password') ||
-        normalized.contains('token') ||
-        normalized.contains('secret') ||
-        normalized.contains('cardnumber');
-  }
 }
+
+/// Whether a field called [key] holds something that must not be stored.
+bool isSecretName(String key) {
+  final normalized = key.toLowerCase().replaceAll(RegExp(r'[^a-z0-9]'), '');
+  const exact = {
+    'authorization',
+    'cookie',
+    'setcookie',
+    'password',
+    'token',
+    'accesstoken',
+    'refreshtoken',
+    'cvv',
+    'cvc',
+    'cardnumber',
+    'pan',
+    'secret',
+    'otp',
+    'pin',
+  };
+  if (exact.contains(normalized)) return true;
+  return normalized.contains('password') ||
+      normalized.contains('token') ||
+      normalized.contains('secret') ||
+      normalized.contains('cardnumber');
+}
+
+final _jsonText = RegExp(r'"([\w-]+)"(\s*:\s*)("(?:[^"\\]|\\.)*"|[\w.+-]+)');
+final _headerLine = RegExp(r'^(\s*)([\w-]+)(\s*:\s*)(\S.*)$', multiLine: true);
+final _queryValue = RegExp(r'([?&])([\w-]+)=([^&\s"]*)');
+
+/// Hides secret values in a printed request or response: JSON fields, header
+/// lines and query parameters.
+String hideSecrets(String text) => text
+    .replaceAllMapped(
+      _jsonText,
+      (m) => isSecretName(m[1]!) ? '"${m[1]}"${m[2]}"••••"' : m[0]!,
+    )
+    .replaceAllMapped(
+      _headerLine,
+      (m) => isSecretName(m[2]!) ? '${m[1]}${m[2]}${m[3]}••••' : m[0]!,
+    )
+    .replaceAllMapped(
+      _queryValue,
+      (m) => isSecretName(m[2]!) ? '${m[1]}${m[2]}=••••' : m[0]!,
+    );
 
 /// One line of at most 140 characters, or null when there is nothing to say.
 String? shortMessage(String? raw) {

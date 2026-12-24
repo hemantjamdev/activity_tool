@@ -2,28 +2,50 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import '../ports.dart';
 import 'adb.dart';
 import 'config.dart';
 import 'log_writer.dart';
 import 'project.dart';
 
 const _tokenHeader = 'x-activity-log-token';
+const _projectHeader = 'x-activity-log-project';
+const _idHeader = 'x-activity-log-id';
+const _uiHeader = 'x-activity-log-ui';
 
 /// Receives lines from one project's app and writes them to its folder.
 class LogServer {
-  LogServer._(this.config, this._http, this._writer, this._root, this._log);
+  LogServer._(
+    this.config,
+    this._http,
+    this._writer,
+    this._root,
+    this._log, {
+    required bool automatic,
+  }) : _saved = !automatic;
 
   final ServerConfig config;
   final HttpServer _http;
   final LogWriter _writer;
   final Directory _root;
   final void Function(String line) _log;
+  late final _project = packageName(_root) ?? '';
   Timer? _adbTimer;
+  Timer? _idleTimer;
+  final _idle = Stopwatch()..start();
+
+  /// Whether the project's folder has been created. An automatic server waits
+  /// for the first line, so builds and tests leave nothing behind.
+  bool _saved;
+
+  /// Recently received lines. An app that got no answer sends a line again.
+  final _received = <String>{};
   final _done = Completer<void>();
 
   /// Completes after [close], including a stop request from another process.
   Future<void> get done => _done.future;
 
+  /// Today's page, which exists once the app has sent something.
   String get reportPath => _writer.reportFile(dayName(DateTime.now()));
 
   /// Starts a server for [root], or returns null when this project already
@@ -33,12 +55,21 @@ class LogServer {
     required String title,
     required void Function(String line) log,
     bool forwardAndroid = true,
+    bool automatic = false,
   }) async {
     var config = ServerConfig.load(root).copyWith(hosts: await lanAddresses());
+    final ports = projectPorts(packageName(root) ?? '');
+    if (automatic && !await isRunning(config)) {
+      // Another copy of this project, such as a second clone. The one that was
+      // launched last gets the log.
+      for (final port in ports) {
+        await _ask(port, 'POST', '/stop', project: packageName(root));
+      }
+    }
     HttpServer? http;
     for (var attempt = 0; http == null; attempt++) {
       if (await isRunning(config)) {
-        config.save(root);
+        if (!automatic) config.save(root);
         return null;
       }
       try {
@@ -51,27 +82,37 @@ class LogServer {
         await Future<void>.delayed(const Duration(milliseconds: 300));
         if (await isRunning(config)) continue;
         config = config.copyWith(
-          port: 20000 + (config.port - 20000 + 1) % 10000,
+          port: ports[(ports.indexOf(config.port) + 1) % ports.length],
         );
       }
     }
     try {
-      config.save(root);
+      if (!automatic) config.save(root);
       final writer = LogWriter(
-        privateFolder(root, 'activity-logs'),
+        Directory('${root.path}/activity-logs'),
         title,
         log,
       );
-      await writer.ensureDay(dayName(DateTime.now()));
-      writer.watchDay();
-      final server = LogServer._(config, http, writer, root, log);
+      if (!automatic) {
+        writer.watchDay();
+      }
+      final server = LogServer._(
+        config,
+        http,
+        writer,
+        root,
+        log,
+        automatic: automatic,
+      );
+      if (automatic) server._closeWhenIdle();
       http.listen(server._handle);
       if (forwardAndroid) {
         final adb = AdbForwarder(root, config.port, log);
-        server._adbTimer = Timer.periodic(
-          const Duration(seconds: 2),
-          (_) => adb.forward(),
-        );
+        server._adbTimer = Timer.periodic(const Duration(seconds: 2), (timer) {
+          // Nothing is being recorded, so look for phones less often.
+          final resting = server._idle.elapsed > const Duration(minutes: 10);
+          if (!resting || timer.tick % 15 == 0) adb.forward();
+        });
         unawaited(adb.forward());
       }
       return server;
@@ -83,21 +124,24 @@ class LogServer {
 
   /// Whether [config]'s port is answered by this project's own server.
   static Future<bool> isRunning(ServerConfig config) =>
-      _ask(config, 'GET', '/health');
+      _ask(config.port, 'GET', '/health', token: config.token);
 
   /// Asks this project's running server to stop.
   static Future<bool> stop(ServerConfig config) =>
-      _ask(config, 'POST', '/stop');
+      _ask(config.port, 'POST', '/stop', token: config.token);
 
   static Future<bool> _ask(
-    ServerConfig config,
+    int port,
     String method,
-    String path,
-  ) async {
+    String path, {
+    String? token,
+    String? project,
+  }) async {
     final client = HttpClient()..connectionTimeout = const Duration(seconds: 1);
     try {
-      final request = await client.open(method, '127.0.0.1', config.port, path);
-      request.headers.set(_tokenHeader, config.token);
+      final request = await client.open(method, '127.0.0.1', port, path);
+      if (token != null) request.headers.set(_tokenHeader, token);
+      if (project != null) request.headers.set(_projectHeader, project);
       final response = await request.close().timeout(
         const Duration(seconds: 2),
       );
@@ -109,11 +153,48 @@ class LogServer {
     }
   }
 
+  /// Stops a server nobody has used for a while: soon when the build was not
+  /// followed by a run, later when an app may only be resting.
+  void _closeWhenIdle() {
+    _idleTimer = Timer.periodic(const Duration(minutes: 1), (_) {
+      final limit = Duration(minutes: _saved ? 12 * 60 : 15);
+      if (_idle.elapsed > limit) close();
+    });
+  }
+
+  /// This project's token, or its name when sent from this computer. A web
+  /// page cannot add the name: browsers ask first, and are refused.
+  bool _isAllowed(HttpRequest request) {
+    if (request.headers.value(_tokenHeader) == config.token) return true;
+    return _project.isNotEmpty &&
+        request.headers.value(_projectHeader) == _project &&
+        (request.connectionInfo?.remoteAddress.isLoopback ?? false);
+  }
+
+  /// Runs [write] unless this line was already received.
+  Future<void> _once(HttpRequest request, Future<void> Function() write) async {
+    _idle.reset();
+    if (!_saved) {
+      _saved = true;
+      config.save(_root);
+      _writer.watchDay();
+    }
+    final id = request.headers.value(_idHeader);
+    if (id != null && !_received.add(id)) return;
+    if (_received.length > 2000) _received.remove(_received.first);
+    try {
+      await write();
+    } catch (_) {
+      _received.remove(id);
+      rethrow;
+    }
+  }
+
   Future<void> _handle(HttpRequest request) async {
     final response = request.response;
     var stopping = false;
     try {
-      if (request.headers.value(_tokenHeader) != config.token) {
+      if (!_isAllowed(request)) {
         response.statusCode = HttpStatus.forbidden;
       } else {
         response.statusCode = HttpStatus.noContent;
@@ -123,9 +204,16 @@ class LogServer {
           case ('POST', '/log'):
             final body = await utf8.decoder.bind(request).join();
             final line = body.replaceAll(RegExp(r'[\r\n]+'), ' ').trim();
-            if (line.isNotEmpty) await _writer.append(line);
+            if (line.isNotEmpty) {
+              final page = request.headers.value(_uiHeader) != 'off';
+              await _once(
+                request,
+                () => page ? _writer.append(line) : _writer.appendText(line),
+              );
+            }
           case ('POST', '/http'):
-            await appendHttpLog(_root, await utf8.decoder.bind(request).join());
+            final body = await utf8.decoder.bind(request).join();
+            await _once(request, () => appendHttpLog(_root, body));
           case ('POST', '/stop'):
             stopping = true;
           default:
@@ -148,6 +236,7 @@ class LogServer {
   Future<void> close() async {
     if (_done.isCompleted) return;
     _adbTimer?.cancel();
+    _idleTimer?.cancel();
     await _http.close();
     try {
       await _writer.close();

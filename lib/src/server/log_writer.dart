@@ -3,8 +3,10 @@ import 'dart:io';
 
 import 'project.dart';
 import 'report.dart';
+import 'text_report.dart';
 
-/// Writes one project's daily `.log` and `.html`, one change at a time.
+/// Writes one project's day, one change at a time: a `.log` and its `.html`
+/// page, or a single `.txt` when the app turned the page off.
 class LogWriter {
   LogWriter(this.folder, this.title, this.log);
 
@@ -15,16 +17,18 @@ class LogWriter {
   Timer? _reportTimer;
   Timer? _dayTimer;
 
+  /// How long the last page took to build. Pages of a long day take longer,
+  /// so they are rebuilt less often.
+  Duration _buildTime = Duration.zero;
+
   /// Calendar day of the log this process last created or flushed.
   String? _ensuredDay;
 
   String logFile(String day) => '${folder.path}/activity-$day.log';
 
-  String reportFile(String day) => '${folder.path}/activity-$day.html';
+  String textFile(String day) => '${folder.path}/activity-$day.txt';
 
-  /// Creates [day]'s log when it is missing, then writes that day's HTML.
-  /// A log that already has lines is left as it is.
-  Future<void> ensureDay(String day) => _enqueue(() => _ensureDay(day));
+  String reportFile(String day) => '${folder.path}/activity-$day.html';
 
   /// Flushes the ensured day's HTML. Used on quit, after any queued write.
   Future<void> close() {
@@ -41,6 +45,8 @@ class LogWriter {
   /// a wall-clock change. The check shares the write queue with [append].
   void watchDay() {
     _dayTimer = Timer.periodic(const Duration(seconds: 30), (_) {
+      // No page has been started, so there is none to finish.
+      if (_ensuredDay == null) return;
       final day = dayName(DateTime.now());
       unawaited(_adoptDay(day));
     });
@@ -60,10 +66,37 @@ class LogWriter {
       if (parts.length >= 4) {
         log('${parts[0]}  ${parts[1]}  ${parts[2]}  ${parts[3]}');
       }
-      _reportTimer?.cancel();
-      _reportTimer = Timer(const Duration(seconds: 1), () {
+      if (_reportTimer?.isActive ?? false) return;
+      final wait = _buildTime * 10;
+      const least = Duration(seconds: 1);
+      _reportTimer = Timer(wait > least ? wait : least, () {
         unawaited(_flushQueued(day));
       });
+    });
+  }
+
+  /// The day and screen of the last text line, to know when to add a heading.
+  (String, String)? _lastText;
+
+  /// Adds [line] to the day's text file, without a page.
+  Future<void> appendText(String line) {
+    final day = dayName(DateTime.now());
+    return _enqueue(() async {
+      final parts = line.split('\t');
+      if (parts.length < 4) return;
+      privateFolder(folder.parent, 'activity-logs');
+      final file = File(textFile(day));
+      final here = (day, parts[1]);
+      final text = StringBuffer();
+      if (!file.existsSync()) {
+        text.write('$title activity, $day\n');
+        log('  text: ${file.path}');
+      }
+      if (_lastText != here) text.write('\n${parts[1]}\n');
+      text.write(textEntry(parts));
+      await file.writeAsString('$text', mode: FileMode.append, flush: true);
+      _lastText = here;
+      log('${parts[0]}  ${parts[1]}  ${parts[2]}  ${parts[3]}');
     });
   }
 
@@ -100,12 +133,14 @@ class LogWriter {
 
   Future<void> _ensureDay(String day) async {
     final file = File(logFile(day));
+    privateFolder(folder.parent, 'activity-logs');
     if (!file.existsSync()) await file.writeAsString('', flush: true);
     await _flushReport(day);
     _ensuredDay = day;
   }
 
   Future<void> _flushReport(String day) async {
+    final clock = Stopwatch()..start();
     final file = File(logFile(day));
     final lines = file.existsSync()
         ? await file.readAsLines()
@@ -121,6 +156,7 @@ class LogWriter {
       await File(report).writeAsString(html, flush: true);
       await temp.delete();
     }
+    _buildTime = clock.elapsed;
   }
 
   void _show(String day) {

@@ -768,15 +768,13 @@ String _sections(Map<dynamic, dynamic> data, {required bool shortened}) {
   final url = data['url']?.toString() ?? '';
   final status = data['status'];
   final statusCode = status is num ? status.toInt() : null;
+  // Days recorded before 0.2.0 keep both under `request`.
   final request = data['request'];
-  final response = _unwrap(data['response']);
-  final sent = request is Map
-      ? _pretty({
-          'headers': _unwrap(request['headers']),
-          'body': _unwrap(request['body']),
-        })
-      : _pretty(request);
-  final received = _pretty(response);
+  final parts = {
+    'Headers': request is Map ? request['headers'] : data['headers'],
+    'Payload': request is Map ? request['body'] : data['payload'],
+    'Response': data['response'],
+  };
   final badge = statusCode == null
       ? ''
       : '<span class="status ${statusCode >= 400 ? 'bad' : 'ok'}">$statusCode</span>';
@@ -785,10 +783,10 @@ String _sections(Map<dynamic, dynamic> data, {required bool shortened}) {
       : '';
   return '<div class="tech">'
       '$note'
-      '<p><span class="label">Address</span><br>${_escape(url)}</p>'
-      '<p><span class="label">Result</span><br>$badge</p>'
-      '${_copyBlock('Sent', sent)}'
-      '${_copyBlock('Received', received)}'
+      '${url.isEmpty ? '' : '<p><span class="label">Address</span><br>${_escape(url)}</p>'}'
+      '${badge.isEmpty ? '' : '<p><span class="label">Result</span><br>$badge</p>'}'
+      '${[for (final MapEntry(:key, :value) in parts.entries)
+        if (value != null) _copyBlock(key, _pretty(_unwrap(value)))].join()}'
       '</div>';
 }
 

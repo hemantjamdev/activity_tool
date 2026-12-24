@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
 
+import '../ports.dart';
 import 'project.dart';
 
 /// Where one project's server listens, shared with the app at build time.
@@ -28,6 +29,7 @@ class ServerConfig {
 
   /// The saved settings, or new ones when none are saved or they are damaged.
   static ServerConfig load(Directory root) {
+    final ports = projectPorts(packageName(root) ?? '');
     final file = File('${root.path}/$relativePath');
     if (file.existsSync()) {
       try {
@@ -36,7 +38,8 @@ class ServerConfig {
         final token = '${data['ACTIVITY_LOG_TOKEN'] ?? ''}';
         if (port > 0 && port < 65536 && token.isNotEmpty) {
           return ServerConfig(
-            port: port,
+            // The app looks only at these when it has no settings.
+            port: ports.contains(port) ? port : ports.first,
             token: token,
             hosts: '${data['ACTIVITY_LOG_HOST'] ?? ''}'
                 .split(',')
@@ -50,8 +53,7 @@ class ServerConfig {
     }
     final random = Random.secure();
     return ServerConfig(
-      // Below the ranges operating systems hand out for outgoing connections.
-      port: 20000 + random.nextInt(10000),
+      port: ports.first,
       token: [
         for (var i = 0; i < 16; i++)
           random.nextInt(256).toRadixString(16).padLeft(2, '0'),

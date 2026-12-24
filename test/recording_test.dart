@@ -18,6 +18,10 @@ void main() {
     ActivityLog.debugOnLine = lines.add;
     ActivityLog.start(
       recordTaps: recordTaps,
+      request: true,
+      header: true,
+      payload: true,
+      response: true,
       isFailure: (body) => body is Map && body['success'] == false,
       messageOf: (body) => body is Map ? body['message'] as String? : null,
     );

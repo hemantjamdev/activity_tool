@@ -1,10 +1,20 @@
 ## 0.2.0
 
+- Plain `flutter run` and every editor's Run button now record. Flutter starts
+  the log server while it builds, so there is nothing to launch or configure.
+- `request`, `header`, `payload` and `response` choose which API details are
+  stored. All are off, so a call is one line unless you ask for more.
+- `enableUI: false` writes one text file grouped by screen, and no page.
+- A line sent twice after a slow answer is written once.
+- Secrets are hidden in `http-logs/` too.
+- Long responses are shortened, and the page of a long day is rebuilt less
+  often.
+- A mistake in a function given to `start` can no longer reach the app.
 - `ActivityLogClient` records calls made with the `http` package.
 - Buttons are recorded automatically. Use `recordTaps: false` to turn it off.
 - Screens opened without a route name are recorded by their widget's name.
 - Secrets inside JSON sent or received as text are now hidden too.
-- Works with Dart 3.8 and Dio 5.2 or newer.
+- Works with Flutter 3.38 and Dio 5.2 or newer.
 
 ## 0.1.0
 

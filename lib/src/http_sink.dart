@@ -1,22 +1,25 @@
 import 'dart:io';
+import 'dart:math';
 
 import 'package:flutter/foundation.dart';
 
+import 'ports.dart';
+
 /// Sends each activity line to the log server on the developer's computer.
 /// That server writes `activity-logs/` in the project, which the app cannot
-/// reach itself. Its address arrives as Dart defines when the app is built.
+/// reach itself.
+///
+/// The server is found by the project's name. When the app was launched with
+/// `activity_log:run`, its exact address arrives as Dart defines instead,
+/// which a phone on Wi-Fi needs.
 class ActivityLogSink {
   ActivityLogSink({
     this.port = const int.fromEnvironment('ACTIVITY_LOG_PORT'),
     this.token = const String.fromEnvironment('ACTIVITY_LOG_TOKEN'),
     this.lanHosts = const String.fromEnvironment('ACTIVITY_LOG_HOST'),
-  }) {
-    if (isConfigured) return;
-    debugPrint(
-      'Activity log is off for this run: the app was started without it. '
-      'Use: dart run activity_log:run',
-    );
-  }
+    this.projects = const [],
+    this.enableUI = true,
+  });
 
   final int port;
   final String token;
@@ -24,8 +27,20 @@ class ActivityLogSink {
   /// Comma-separated addresses of the computer on the local network.
   final String lanHosts;
 
+  /// Names the app's project may have, used when there is no [token]. A server
+  /// accepts only its own.
+  final List<String> projects;
+
+  /// Whether the server should build the web page, or only a text file.
+  final bool enableUI;
+
+  bool get _hasAddress => port > 0 && token.isNotEmpty;
+
   /// Whether this build knows where the log server is.
-  bool get isConfigured => !kIsWeb && port > 0 && token.isNotEmpty;
+  bool get isConfigured => !kIsWeb && (_hasAddress || projects.isNotEmpty);
+
+  final _session = Random().nextInt(1 << 30).toRadixString(36);
+  int _count = 0;
 
   late final _client = HttpClient()
     ..connectionTimeout = const Duration(seconds: 2);
@@ -35,19 +50,21 @@ class ActivityLogSink {
   bool _pumping = false;
   bool _closed = false;
   bool _reportedOffline = false;
-  String? _workingHost;
+  _Address? _working;
 
   /// Queues [line] for the dev log server and retries until it is accepted.
   /// A missed server is reported once so logging cannot break a screen.
   void appendLine(String line) {
-    _enqueue(_Outgoing('/log', line), limit: 400);
+    _enqueue(_Outgoing('/log', line, _nextId()), limit: 400);
   }
 
   /// Queues a full HTTP block. Newlines are kept; the server writes them to
   /// `http-logs/` because the phone cannot write that folder itself.
   void appendHttp(String body) {
-    _enqueue(_Outgoing('/http', body), limit: 8);
+    _enqueue(_Outgoing('/http', body, _nextId()), limit: 8);
   }
+
+  String _nextId() => '$_session-${_count++}';
 
   void _enqueue(_Outgoing item, {required int limit}) {
     if (_closed || !isConfigured) return;
@@ -75,7 +92,7 @@ class ActivityLogSink {
       while (_queue.isNotEmpty && !_closed) {
         final item = _queue.first;
         try {
-          await _send(item.path, item.body);
+          await _send(item);
           // The queue may have dropped its oldest line during the send.
           _queue.remove(item);
           _reportedOffline = false;
@@ -83,8 +100,9 @@ class ActivityLogSink {
           if (!_reportedOffline) {
             _reportedOffline = true;
             debugPrint(
-              'ActivityLogSink.appendLine failed: $error. '
-              'Start the log server with: dart run activity_log:serve',
+              'Activity log is not connected yet. The app is not affected, and '
+              'it keeps trying. On a real iPhone, launch with: '
+              'dart run activity_log:run ($error)',
             );
           }
           await Future<void>.delayed(const Duration(seconds: 2));
@@ -94,25 +112,25 @@ class ActivityLogSink {
     });
   }
 
-  Future<void> _send(String path, String body) async {
+  Future<void> _send(_Outgoing item) async {
     Object? lastError;
-    for (final host in _hosts) {
+    for (final address in _addresses) {
       try {
-        await _post(host, path, body);
-        _workingHost = host;
+        await _post(address, item);
+        _working = address;
         return;
       } catch (error) {
         lastError = error;
       }
     }
-    _workingHost = null;
+    _working = null;
     throw lastError ?? const HttpException('Activity log server unreachable');
   }
 
-  List<String> get _hosts {
-    final working = _workingHost;
+  List<_Address> get _addresses {
+    final working = _working;
     if (working != null) return [working];
-    return [
+    final hosts = [
       // This computer for desktop apps, the iOS simulator and, through
       // `adb reverse`, Android devices.
       '127.0.0.1',
@@ -120,22 +138,34 @@ class ActivityLogSink {
       if (Platform.isAndroid) '10.0.2.2',
       ...lanHosts.split(',').where((host) => host.isNotEmpty),
     ];
+    return [
+      for (final host in hosts)
+        if (_hasAddress)
+          (host: host, port: port, project: null)
+        else
+          for (final project in projects)
+            for (final port in projectPorts(project))
+              (host: host, port: port, project: project),
+    ];
   }
 
-  Future<void> _post(String host, String path, String body) async {
-    final request = await _client.post(host, port, path);
-    request.headers.set('x-activity-log-token', token);
+  Future<void> _post(_Address address, _Outgoing item) async {
+    final request = await _client.post(address.host, address.port, item.path);
+    if (address.project case final project?) {
+      request.headers.set('x-activity-log-project', project);
+    } else {
+      request.headers.set('x-activity-log-token', token);
+    }
+    // Lets the server ignore a line it already has.
+    request.headers.set('x-activity-log-id', item.id);
+    if (!enableUI) request.headers.set('x-activity-log-ui', 'off');
     request.headers.contentType = ContentType(
       'text',
       'plain',
       charset: 'utf-8',
     );
-    request.write(body);
-    final response = await request.close().timeout(
-      path == '/http'
-          ? const Duration(seconds: 15)
-          : const Duration(seconds: 2),
-    );
+    request.write(item.body);
+    final response = await request.close().timeout(const Duration(seconds: 15));
     await response.drain<void>();
     if (response.statusCode != HttpStatus.noContent) {
       throw HttpException(
@@ -145,9 +175,12 @@ class ActivityLogSink {
   }
 }
 
+typedef _Address = ({String host, int port, String? project});
+
 class _Outgoing {
-  const _Outgoing(this.path, this.body);
+  const _Outgoing(this.path, this.body, this.id);
 
   final String path;
   final String body;
+  final String id;
 }
