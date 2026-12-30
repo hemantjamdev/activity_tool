@@ -12,6 +12,9 @@ import 'tap_recorder.dart';
 /// Daily activity log for development and staging: screens, taps and API
 /// calls.
 ///
+/// For developers only. Use it in your own project, and do not turn it on in
+/// the version you give to users.
+///
 /// The app only sends lines over the network. The log files are written on
 /// the developer machine by a small server, which starts by itself whenever
 /// Flutter builds the app.

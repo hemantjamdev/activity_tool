@@ -1,5 +1,10 @@
 # activity_log
 
+> **For developers only.** This is a development tool, not a feature for your
+> app's users. Use it in your own Flutter project, on your own computer: the logs
+> are saved inside that project's folder and are not uploaded to any online
+> service. Do not turn it on in the version you give to users.
+
 Records what happens while you use your Flutter app during development (screens, taps and API calls) and writes it as a daily page in **`activity-logs/`**, inside your project.
 
 You run your app as usual. The files appear by themselves.
