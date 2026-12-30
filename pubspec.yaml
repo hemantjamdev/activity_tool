@@ -1,7 +1,14 @@
 name: activity_log
-description: Records screens, taps, and API calls to a daily HTML journey in the host app's activity-logs/ folder.
-publish_to: none
-version: 0.2.0
+description: >-
+  Records screens, taps and API calls while you develop a Flutter app, and
+  writes them as a readable daily page inside your project.
+version: 1.0.0
+repository: https://github.com/hemantjamdev/activity_tool
+topics:
+  - logging
+  - debugging
+  - http
+  - dio
 
 environment:
   sdk: ^3.10.0
@@ -19,7 +26,9 @@ dev_dependencies:
     sdk: flutter
   flutter_lints: ^6.0.0
 
-executables:
-  init:
-  run:
-  serve:
+platforms:
+  android:
+  ios:
+  linux:
+  macos:
+  windows:

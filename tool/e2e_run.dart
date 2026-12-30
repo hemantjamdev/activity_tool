@@ -47,6 +47,16 @@ Future<void> main(List<String> args) async {
       );
     }
     if (platform == 'macos') {
+      // The template's minimum is older than new Xcode versions accept.
+      final project = File(
+        '${app.path}/macos/Runner.xcodeproj/project.pbxproj',
+      );
+      project.writeAsStringSync(
+        project.readAsStringSync().replaceAll(
+          'MACOSX_DEPLOYMENT_TARGET = 10.15',
+          'MACOSX_DEPLOYMENT_TARGET = 12.0',
+        ),
+      );
       // A sandboxed Mac app needs this for any network call.
       final file = File('${app.path}/macos/Runner/DebugProfile.entitlements');
       file.writeAsStringSync(

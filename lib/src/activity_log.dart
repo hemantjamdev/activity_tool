@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:io' show Platform;
+import 'dart:math' show min;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/widgets.dart';
@@ -100,7 +101,7 @@ class ActivityLog {
     bool enableUI = true,
   }) => _safely(() {
     final on = enabled ?? !kReleaseMode;
-    _instance?.close();
+    _instance?._close();
     final labels = {
       for (final entry in routeLabels.entries) entry.key: entry.value.trim(),
     };
@@ -250,7 +251,7 @@ class ActivityLog {
     );
   }
 
-  void close() {
+  void _close() {
     _taps?.stop();
     _sink?.close();
   }
@@ -356,7 +357,10 @@ class ActivityLog {
   }
 
   static String _titleFromPath(String route) {
+    // The query may hold personal data or secrets.
     final words = route
+        .split('?')
+        .first
         .split('/')
         .where((part) => part.isNotEmpty)
         .join(' ')
@@ -480,9 +484,18 @@ class ActivityLog {
   static const _maxFields = 200;
   static const _maxText = 4000;
 
-  static String _shortened(String text) => text.length <= _maxText
-      ? text
-      : '${text.substring(0, _maxText)}… (${text.length} characters)';
+  /// Text that is not JSON, with its secrets hidden before it is cut.
+  static String _plainText(String text) {
+    // Searching all of a very long text would slow down the app.
+    const searched = _maxText * 4;
+    final safe = hideSecrets(
+      text.length <= searched ? text : text.substring(0, searched),
+    );
+    return safe.length <= _maxText && text.length <= searched
+        ? safe
+        : '${safe.substring(0, min(safe.length, _maxText))}… '
+              '(${text.length} characters)';
+  }
 
   Object? _redact(Object? data) {
     if (data == null || data is num || data is bool) return data;
@@ -490,12 +503,12 @@ class ActivityLog {
       // Look inside JSON text too, or its secrets would be stored.
       final trimmed = data.trim();
       if (!trimmed.startsWith('{') && !trimmed.startsWith('[')) {
-        return _shortened(data);
+        return _plainText(data);
       }
       try {
         return _redact(jsonDecode(trimmed));
       } on FormatException {
-        return _shortened(data);
+        return _plainText(data);
       }
     }
     if (data is Uint8List) return '<${data.length} bytes>';
@@ -519,7 +532,7 @@ class ActivityLog {
       final json = (data as dynamic).toJson();
       return _redact(json);
     } catch (_) {
-      return data.toString();
+      return _plainText(data.toString());
     }
   }
 }
@@ -542,17 +555,25 @@ bool isSecretName(String key) {
     'secret',
     'otp',
     'pin',
+    'passwd',
+    'pwd',
+    'passcode',
+    'jwt',
+    'sessionid',
   };
   if (exact.contains(normalized)) return true;
   return normalized.contains('password') ||
       normalized.contains('token') ||
       normalized.contains('secret') ||
+      normalized.contains('apikey') ||
+      normalized.contains('privatekey') ||
+      normalized.contains('credential') ||
       normalized.contains('cardnumber');
 }
 
 final _jsonText = RegExp(r'"([\w-]+)"(\s*:\s*)("(?:[^"\\]|\\.)*"|[\w.+-]+)');
 final _headerLine = RegExp(r'^(\s*)([\w-]+)(\s*:\s*)(\S.*)$', multiLine: true);
-final _queryValue = RegExp(r'([?&])([\w-]+)=([^&\s"]*)');
+final _queryValue = RegExp(r'(^|[?&])([\w-]+)=([^&\s"]*)');
 
 /// Hides secret values in a printed request or response: JSON fields, header
 /// lines and query parameters.

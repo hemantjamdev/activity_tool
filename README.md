@@ -20,10 +20,7 @@ You need Flutter 3.38.1 or newer. It records Android, iOS and desktop apps.
 
 ```yaml
 dependencies:
-  activity_log:
-    git:
-      url: https://github.com/hemantjamdev/activity_tool.git
-      ref: v0.2.0
+  activity_log: ^1.0.0
 ```
 
 Then run `flutter pub get`.
@@ -80,7 +77,7 @@ Cars
   10:00:04  API     POST car/search succeeded in 752 ms
 ```
 
-Secrets such as tokens and passwords are always hidden. Failed calls show their
+Fields named like a secret, such as tokens, passwords and API keys, are hidden. Failed calls show their
 error code even with every flag off.
 
 ## Record more (optional)
@@ -218,7 +215,7 @@ Flutter web is not supported yet: the app runs, but nothing is recorded.
 
 ## Privacy
 
-Secrets in headers, query keys and JSON field names (`password`, `token`, `authorization`, …) are hidden before a line is stored, and long bodies are shortened. The log can still contain personal data from your API, so keep it to yourself. Do not turn it on for production builds.
+Secrets in headers, query keys and JSON field names (`password`, `token`, `authorization`, `api_key`, …) are hidden before a line is stored, and long bodies are shortened. The log can still contain personal data from your API, so keep it to yourself. Do not turn it on for production builds.
 
 ## License
 

@@ -1,3 +1,12 @@
+## 1.0.0
+
+- First release on pub.dev.
+- API keys, passcodes, credentials and session ids are now hidden too, as are
+  secrets in form bodies and other plain text.
+- Screen names no longer include a route's query.
+- The commands are only available as `dart run activity_log:<command>`, and are
+  no longer installed under the global names `init`, `run` and `serve`.
+
 ## 0.2.0
 
 - Plain `flutter run` and every editor's Run button now record. Flutter starts

@@ -259,6 +259,36 @@ void main() {
     ]);
   });
 
+  test('a route is named without its query', () {
+    begin();
+    ActivityLog.route(location: '/reset-password?token=SECRET');
+    expect(summaries(), ['Reset Password | SCREEN | Opened Reset Password']);
+    expect(lines.single, isNot(contains('SECRET')));
+  });
+
+  test('hides secrets in headers, plain text and long text', () {
+    begin();
+    void send(Object? body) => ActivityLog.recordExchange(
+      method: 'POST',
+      path: 'login',
+      url: 'https://x.test/login?api_key=SECRET',
+      headers: {'X-Api-Key': 'SECRET', 'accept': 'text/plain'},
+      requestBody: body,
+      responseBody: null,
+      statusCode: 200,
+      elapsedMs: 1,
+      cancelled: false,
+      failed: false,
+    );
+    send('password=SECRET&user=asha');
+    expect(lines.last, contains('user=asha'));
+    expect(lines.last, contains('text/plain'));
+    send('user=asha&pwd=SECRET&note=${'x' * 50000}');
+    expect(lines.last, contains('characters)'));
+    expect(lines.last.length, lessThan(5000));
+    expect(lines.join(), isNot(contains('SECRET')));
+  });
+
   group('http client', () {
     test('records a call and hides its secrets', () async {
       begin();
